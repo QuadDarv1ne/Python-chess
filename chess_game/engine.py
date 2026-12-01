@@ -933,7 +933,9 @@ class Engine:
                 top = max(value for value, _ in scored)
                 close = [move for value, move in scored if top - value <= self.noise_scale]
                 if close:
-                    best_move = random.choice(close)
+                    # Тот же ГПСЧ, что и для дебютной книги: при переданном rng
+                    # лёгкие уровни становятся детерминированными (важно для тестов).
+                    best_move = self.__rng.choice(close)
 
         # Главный вариант: идём по best-move из TT, пока запись есть и ход
         # легален. TT после поиска сохранён, поэтому достаточно проследовать по

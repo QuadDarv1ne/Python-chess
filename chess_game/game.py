@@ -377,7 +377,17 @@ class Game:
 
     @property
     def is_game_over(self) -> bool:
-        return self.__status not in ACTIVE
+        '''Партия завершена: позиция мат/ничья либо зафиксирован результат (PGN).'''
+        return self.__status not in ACTIVE or self.__result_override is not None
+
+    @property
+    def result_override(self):
+        '''Результат, зафиксированный из PGN ('1-0', '0-1', '1/2-1/2') или None.
+
+        Хранится отдельно от статуса позиции: партия может быть выиграна сдачей
+        или по времени, и тогда на доске нет мата, но игра уже завершена.
+        '''
+        return self.__result_override
 
     @property
     def history(self):
@@ -393,6 +403,7 @@ class Game:
         self.__halfmove = 0
         self.__fullmove = 1
         self.__status = 'normal'
+        self.__result_override = None
         self.__history = []
         self.__rep_keys = []
         self.__rep_counter = Counter()
@@ -418,6 +429,7 @@ class Game:
         game._Game__ep = ep
         game._Game__halfmove = halfmove
         game._Game__fullmove = fullmove
+        game._Game__result_override = None
         game._Game__history = []
         game._Game__rep_keys = []
         game._Game__rep_counter = Counter()
@@ -466,7 +478,8 @@ class Game:
         else:
             game = cls(player_side=player_side or SideType.WHITE,
                        difficulty=difficulty)
-        tokens = _tokenize_pgn(_strip_pgn_movetext(body))
+        movetext = _strip_pgn_movetext(body)
+        tokens = _tokenize_pgn(movetext)
         for i, san in enumerate(tokens, start=1):
             try:
                 move = game.from_san(san)
@@ -474,18 +487,19 @@ class Game:
                 raise ValueError(f'ход {i} «{san}»: {e}')
             if not game.make_move(move):
                 raise ValueError(f'ход {i} «{san}» нелегален в текущей позиции')
-        # Устанавливаем статус по результату PGN, если он указан
-        result = headers.get('Result', '')
-        if not result:
-            # Проверяем, есть ли результат в тексте ходов
-            for tok in body.split():
-                if tok in ('1-0', '0-1', '1/2-1/2', '*'):
+        # Результат партии берём из заголовка, а при его отсутствии — из текста
+        # ходов (уже очищенного от комментариев/вариантов). НЕ подменяем статус
+        # позиции: мат/пат остаются матом/патом, а выигрыш сдачей или по времени
+        # (на доске мата нет) хранится отдельно в result_override. Иначе партия
+        # «1. e4 e5 1-0» ошибочно считалась бы матом с неверным победителем.
+        result = headers.get('Result', '').strip()
+        if result not in ('1-0', '0-1', '1/2-1/2'):
+            result = ''
+            for tok in movetext.split():
+                if tok in ('1-0', '0-1', '1/2-1/2'):
                     result = tok
                     break
-        if result == '1-0' or result == '0-1':
-            game._Game__status = 'checkmate'
-        elif result == '1/2-1/2':
-            game._Game__status = 'stalemate'
+        game._Game__result_override = result or None
         return game
 
     # -- Повторы позиций --
@@ -602,6 +616,10 @@ class Game:
         if not self.__history:
             return False
         entry = self.__history.pop()
+
+        # Отмена хода снимает зафиксированный из PGN результат: пользователь
+        # «берёт ход назад», значит партия снова продолжается с этой позиции.
+        self.__result_override = None
 
         # Откат piece-level
         R.undo_move(self.__field, entry.prev_field_undo)
@@ -798,6 +816,14 @@ class Game:
             return 'Пат — ничья'
         if st in DRAWS:
             return _STATUS_RU[st]
+        # Позиция на доске активна, но PGN мог зафиксировать результат
+        # (сдача, время, соглашение на ничью) — показываем его корректно.
+        if self.__result_override == '1-0':
+            return 'Победа белых'
+        if self.__result_override == '0-1':
+            return 'Победа чёрных'
+        if self.__result_override == '1/2-1/2':
+            return 'Ничья'
         if st == 'check':
             return f'Шах {self.__side_to_move.name_ru.lower()}'
         return f'Ход {self.__side_to_move.name_ru.lower()}'
@@ -887,7 +913,13 @@ class Game:
         return f'{placement} {side} {cr} {ep} {self.__halfmove} {self.__fullmove}'
 
     def result_pgn(self) -> str:
-        '''Результат партии в нотации PGN: «1-0», «0-1», «1/2-1/2» или «*».'''
+        '''Результат партии в нотации PGN: «1-0», «0-1», «1/2-1/2» или «*».
+
+        Зафиксированный из PGN результат имеет приоритет: он сохраняет исход
+        (сдача, время, соглашение), даже если на доске мата/пата нет.
+        '''
+        if self.__result_override:
+            return self.__result_override
         st = self.__status
         if st == 'checkmate':
             return '1-0' if SideType.opposite(self.__side_to_move) == SideType.WHITE else '0-1'

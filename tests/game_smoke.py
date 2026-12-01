@@ -450,6 +450,59 @@ def test_from_pgn():
           f'status={gd.status} history={len(gd.history)}')
 
 
+def test_pgn_result_override():
+    print('Тест: результат PGN не подменяет статус позиции')
+
+    # Позиция активна, но PGN фиксирует победу белых (например, сдача/время)
+    g = Game.from_pgn('[Event "x"]\n[Result "1-0"]\n\n1. e4 e5 1-0')
+    check('PGN 1-0: статус остаётся normal', g.status == 'normal', g.status)
+    check('PGN 1-0: is_game_over', g.is_game_over)
+    check('PGN 1-0: result_override = 1-0', g.result_override == '1-0', g.result_override)
+    check('PGN 1-0: result_pgn = 1-0', g.result_pgn() == '1-0', g.result_pgn())
+    check('PGN 1-0: result_ru — победа белых',
+          'бел' in g.result_ru().lower(), g.result_ru())
+    has_moves = bool(g.legal_moves())
+    check('PGN 1-0: make_move не продолжает партию',
+          has_moves and not g.make_move(g.legal_moves()[0]),
+          f'has_moves={has_moves}')
+
+    g2 = Game.from_pgn('1. e4 e5 0-1')
+    check('PGN 0-1: result_pgn = 0-1', g2.result_pgn() == '0-1', g2.result_pgn())
+    check('PGN 0-1: result_ru — победа чёрных',
+          'чёрн' in g2.result_ru().lower(), g2.result_ru())
+
+    g3 = Game.from_pgn('1. e4 e5 1/2-1/2')
+    check('PGN ничья: result_pgn = 1/2-1/2',
+          g3.result_pgn() == '1/2-1/2', g3.result_pgn())
+    check('PGN ничья: result_ru = Ничья', g3.result_ru() == 'Ничья', g3.result_ru())
+    check('PGN ничья: is_game_over', g3.is_game_over)
+
+    # Мат на доске остаётся матом, исход совпадает с ним
+    gf = Game.from_pgn('1. f3 e5 2. g4 Qh4# 0-1')
+    check('PGN мат: статус checkmate', gf.status == 'checkmate', gf.status)
+    check('PGN мат: result_pgn = 0-1', gf.result_pgn() == '0-1', gf.result_pgn())
+
+    # Без результата партия активна
+    gn = Game.from_pgn('1. e4 e5 *')
+    check('PGN *: партия не завершена',
+          not gn.is_game_over and gn.result_pgn() == '*',
+          f'over={gn.is_game_over} res={gn.result_pgn()}')
+
+    # Экспорт сохраняет зафиксированный исход
+    exported = g.pgn()
+    check('PGN экспорт сохраняет результат 1-0',
+          '[Result "1-0"]' in exported and exported.rstrip().endswith('1-0'),
+          exported)
+
+    # Отмена хода снимает зафиксированный результат — партию можно продолжать
+    gu = Game.from_pgn('1. e4 e5 1-0')
+    gu.undo()
+    check('отмена хода снимает результат PGN',
+          gu.result_override is None and not gu.is_game_over,
+          f'override={gu.result_override} over={gu.is_game_over}')
+    check('после отмены ход снова доступен', bool(gu.legal_moves()))
+
+
 def test_captured_pieces():
     print('Тест: captured_pieces — реальные взятия из истории')
 
@@ -507,6 +560,8 @@ def main():
     test_from_fen()
     print()
     test_from_pgn()
+    print()
+    test_pgn_result_override()
     print()
     test_captured_pieces()
     print(f'\n=== Итог: PASS={PASS}, FAIL={FAIL} ===')
