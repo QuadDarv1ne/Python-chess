@@ -18,6 +18,7 @@ TESTS = (
     'repetition_test.py',
     'tactical_test.py',
     'engine_smoke.py',
+    'opening_book_test.py',
     'game_smoke.py',
     'audio_smoke.py',
 )

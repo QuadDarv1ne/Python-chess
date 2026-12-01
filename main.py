@@ -573,7 +573,8 @@ class ChessApp:
 
         engine = Engine(max_depth=diff.depth, time_limit=diff.time_limit,
                         noise_scale=diff.noise_scale, cancel=cancel,
-                        progress=progress)
+                        progress=progress,
+                        opening_book_enabled=True, opening_difficulty=diff)
 
         def work():
             res = engine.search(field_copy, side, rights, ep,
@@ -667,7 +668,9 @@ class ChessApp:
             self._result_queue.put(('progress', depth_now, max_depth, best_score, side, cancel))
 
         engine = Engine(max_depth=depth, time_limit=3.0, noise_scale=0.0,
-                        cancel=cancel, progress=progress)
+                        cancel=cancel, progress=progress,
+                        opening_book_enabled=True,
+                        opening_difficulty=DifficultyType.GRANDMASTER)
 
         def work():
             res = engine.search(field_copy, side, rights, ep,

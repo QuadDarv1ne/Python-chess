@@ -28,8 +28,9 @@ from time import perf_counter
 from typing import Callable, Optional
 
 from chess_game import rules as R
+from chess_game import opening_book
 from chess_game.constants import PIECE_VALUES
-from chess_game.enums import PieceType, SideType
+from chess_game.enums import PieceType, SideType, DifficultyType
 from chess_game.field import Field
 from chess_game.move import Move
 from chess_game.point import Point
@@ -406,12 +407,23 @@ class Engine:
     def __init__(self, max_depth: int = 3, time_limit: Optional[float] = None,
                  noise_scale: float = 0.0,
                  cancel: Optional[threading.Event] = None,
-                 progress: Optional[Callable] = None):
+                 progress: Optional[Callable] = None,
+                 opening_book_enabled: bool = False,
+                 opening_difficulty: DifficultyType = DifficultyType.MEDIUM,
+                 rng: random.Random = None):
         self.max_depth = max_depth
         self.time_limit = time_limit
         self.noise_scale = noise_scale
         self.cancel = cancel
         self.progress = progress
+        # Дебютная книга: если включена и позиция в книге, ход берётся из неё
+        # без поиска. opening_difficulty задаёт «ширину» выбора (на лёгком
+        # уровне берём почти все продолжения, на гроссмейстере — только лучшие).
+        # rng делает выбор детерминированным (нужен для тестов); по умолчанию
+        # используется модульный random.
+        self.opening_book_enabled = opening_book_enabled
+        self.opening_difficulty = opening_difficulty
+        self.__rng = rng if rng is not None else random
 
         self.__nodes = 0
         self.__deadline = inf
@@ -837,6 +849,27 @@ class Engine:
                 break
         if not has_legal:
             return SearchResult(elapsed=perf_counter() - started)
+
+        # Дебютная книга: позиция в книге → ход из неё без поиска.
+        # Возвращаем SearchResult с depth=0 (поиска не было), что корректно:
+        # UI всё равно применяет res.move, а progress-колбэк не зовётся.
+        if self.opening_book_enabled:
+            book_move = opening_book.pick(
+                field, side, rights, ep, self.opening_difficulty, self.__rng)
+            if book_move is not None:
+                if self.progress is not None:
+                    try:
+                        self.progress(0, self.max_depth, book_move, 0.0)
+                    except Exception:
+                        pass
+                return SearchResult(
+                    move=book_move,
+                    score=0.0,
+                    depth=0,
+                    nodes=0,
+                    elapsed=perf_counter() - started,
+                    pv=[book_move],
+                )
 
         best_move = None
         best_score = 0.0
